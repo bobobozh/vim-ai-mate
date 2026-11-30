@@ -6,18 +6,38 @@
 " =============================================================================
 
 let s:contexts = {}
+let s:pending = 0   " 正在进行的请求数（供状态栏显示"思考中"）
+
+" 当前进行中的请求数
+function! vim_ai_http#PendingCount() abort
+  return s:pending
+endfunction
+
+" 请求结束时调用一次，避免重复递减
+function! s:MarkDone(ctx) abort
+  if get(a:ctx, 'counted', 0)
+    let a:ctx.counted = 0
+    let s:pending = max([0, s:pending - 1])
+  endif
+endfunction
 
 " -----------------------------------------------------------------------------
 " API Key 加载
 " -----------------------------------------------------------------------------
 function! vim_ai_http#LoadApiKey() abort
-  let l:key_file = expand(g:vim_ai.api.api_key_file)
-  let l:api_key = $AI_API_KEY
+  " 优先级：$VIM_AI_KEY > $AI_API_KEY > api_key_file
+  let l:api_key = $VIM_AI_KEY
+  if empty(l:api_key)
+    let l:api_key = $AI_API_KEY
+  endif
 
-  if filereadable(l:key_file)
-    let l:lines = readfile(l:key_file)
-    if len(l:lines) > 0
-      let l:api_key = split(l:lines[0], ',')[0]
+  if empty(l:api_key)
+    let l:key_file = expand(g:vim_ai.api.api_key_file)
+    if filereadable(l:key_file)
+      let l:lines = readfile(l:key_file)
+      if len(l:lines) > 0
+        let l:api_key = split(l:lines[0], ',')[0]
+      endif
     endif
   endif
 
@@ -95,6 +115,7 @@ function! vim_ai_http#ChatStream(options, messages, on_chunk, on_done, on_error)
         \ 'finished': v:false,
         \ 'stderr': '',
         \ 'started': v:false,
+        \ 'non_sse': '',
         \ }
 
   let l:job_opts = {
@@ -107,6 +128,8 @@ function! vim_ai_http#ChatStream(options, messages, on_chunk, on_done, on_error)
   try
     let l:job = job_start(l:curl_cmd, l:job_opts)
     let s:contexts[l:ctx_id].job = l:job
+    let s:contexts[l:ctx_id].counted = 1
+    let s:pending += 1
   catch
     call delete(l:tmpfile)
     if has_key(s:contexts, l:ctx_id)
@@ -186,6 +209,8 @@ function! vim_ai_http#ChatOnce(options, messages, on_done, on_error) abort
   try
     let l:job = job_start(l:curl_cmd, l:job_opts)
     let s:contexts[l:ctx_id].job = l:job
+    let s:contexts[l:ctx_id].counted = 1
+    let s:pending += 1
   catch
     call delete(l:tmpfile)
     if has_key(s:contexts, l:ctx_id)
@@ -227,6 +252,9 @@ function! s:HandleStdout(ctx_id, chan, data) abort
         return
       endif
       call s:ParseSseData(a:ctx_id, l:data)
+    else
+      " 非 SSE 内容（通常是服务端返回的错误 JSON / HTML）
+      let l:ctx.non_sse .= l:line . "\n"
     endif
   endfor
 endfunction
@@ -335,6 +363,20 @@ function! s:FinalizeStreamCtx(ctx_id) abort
     return
   endif
   let l:ctx = s:contexts[a:ctx_id]
+  call s:MarkDone(l:ctx)
+
+  " 处理没有换行结尾的残留内容（错误 JSON 通常没有结尾换行）
+  let l:tail = substitute(l:ctx.buffer, '\r$', '', '')
+  if !empty(l:tail)
+    if l:tail[:5] ==# 'data: '
+      if l:tail[6:] !=# '[DONE]'
+        call s:ParseSseData(a:ctx_id, l:tail[6:])
+      endif
+    else
+      let l:ctx.non_sse .= l:tail . "\n"
+    endif
+    let l:ctx.buffer = ''
+  endif
 
   " 把 pending 的 tool_call deltas 组装成完整列表
   if !empty(l:ctx.pending_tool_calls)
@@ -349,10 +391,66 @@ function! s:FinalizeStreamCtx(ctx_id) abort
         \ 'usage': l:ctx.usage,
         \ }
 
+  " 流结束但没有任何内容：说明服务端返回了错误或空响应，必须透出原因
+  if empty(l:result.content) && empty(l:result.tool_calls)
+    let l:msg = s:ExtractApiError(l:ctx.non_sse, l:ctx.stderr)
+    try
+      call l:ctx.on_error(l:msg)
+    catch
+    endtry
+    return
+  endif
+
   try
     call l:ctx.on_done(l:result)
   catch
   endtry
+endfunction
+
+" -----------------------------------------------------------------------------
+" 从非 SSE 响应体 / stderr 中提取可读错误信息
+" -----------------------------------------------------------------------------
+function! s:ExtractApiError(body, stderr) abort
+  let l:body = trim(a:body)
+  let l:detail = ''
+
+  if !empty(l:body)
+    " 尝试解析 {"error": {...}} / {"error": "..."} / {"message": "..."}
+    let l:start = stridx(l:body, '{')
+    if l:start >= 0
+      try
+        let l:json = json_decode(l:body[l:start :])
+        if type(l:json) == v:t_dict
+          if has_key(l:json, 'error')
+            let l:err = l:json.error
+            if type(l:err) == v:t_dict
+              let l:detail = get(l:err, 'message', string(l:err))
+            elseif type(l:err) == v:t_string
+              let l:detail = l:err
+            else
+              let l:detail = string(l:err)
+            endif
+          elseif has_key(l:json, 'message')
+            let l:detail = type(l:json.message) == v:t_string ? l:json.message : string(l:json.message)
+          endif
+        endif
+      catch
+      endtry
+    endif
+    if empty(l:detail)
+      let l:detail = l:body[:300]
+    endif
+  endif
+
+  if empty(l:detail) && !empty(a:stderr)
+    let l:detail = trim(a:stderr)
+  endif
+
+  if empty(l:detail)
+    let l:detail = '服务端返回空响应，请检查 endpoint / model / api key 是否正确'
+  endif
+
+  return 'API 错误: ' . l:detail
 endfunction
 
 " =============================================================================
@@ -371,6 +469,7 @@ function! s:HandleExitNonStream(ctx_id, chan, exit_code) abort
     return
   endif
   let l:ctx = s:contexts[a:ctx_id]
+  call s:MarkDone(l:ctx)
 
   if filereadable(l:ctx.tmpfile)
     call delete(l:ctx.tmpfile)
@@ -398,13 +497,24 @@ function! s:HandleExitNonStream(ctx_id, chan, exit_code) abort
       let l:result.content = get(l:msg, 'content', '')
       let l:result.tool_calls = get(l:msg, 'tool_calls', [])
     endif
-    try
-      call l:ctx.on_done(l:result)
-    catch
-    endtry
+
+    " 没有 choices（通常是错误响应），透出错误原因而不是静默成功
+    if empty(l:result.content) && empty(l:result.tool_calls)
+      let l:err = s:ExtractApiError(l:ctx.raw_response, l:ctx.stderr)
+      try
+        call l:ctx.on_error(l:err)
+      catch
+      endtry
+    else
+      try
+        call l:ctx.on_done(l:result)
+      catch
+      endtry
+    endif
   catch
+    let l:err = s:ExtractApiError(l:ctx.raw_response, l:ctx.stderr)
     try
-      call l:ctx.on_error('JSON parse failed: ' . v:exception)
+      call l:ctx.on_error(l:err)
     catch
     endtry
   endtry
@@ -438,13 +548,12 @@ function! s:HandleExit(ctx_id, chan, exit_code) abort
     if !empty(l:ctx.stderr)
       let l:err .= ': ' . l:ctx.stderr
     endif
-    if !l:ctx.finished
-      l:ctx.finished = v:true
-      try
-        call l:ctx.on_error(l:err)
-      catch
-      endtry
-    endif
+    let l:ctx.finished = v:true
+    call s:MarkDone(l:ctx)
+    try
+      call l:ctx.on_error(l:err)
+    catch
+    endtry
   elseif !l:ctx.finished
     let l:ctx.finished = v:true
     call s:FinalizeStreamCtx(a:ctx_id)

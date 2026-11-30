@@ -47,9 +47,28 @@ Plug 'bobobozh/vim-ai-mate'
 
 ---
 
-## API Key 配置
+## API 配置
 
-### 方式一：文件（推荐）
+### 方式一：环境变量（推荐）
+
+```bash
+# 三个变量可独立生效，未设置时回落到默认配置
+export VIM_AI_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxx
+export VIM_AI_URL=https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
+export VIM_AI_MODEL=qwen-plus
+```
+
+覆盖范围：
+
+| 变量 | 作用 |
+|------|------|
+| `VIM_AI_KEY` | API Key，优先级高于 `AI_API_KEY` 和 `api_key_file` |
+| `VIM_AI_URL` | 同时覆盖 `api` / `edit` / `completion` 的 `endpoint_url` |
+| `VIM_AI_MODEL` | 同时覆盖 `api` / `edit` / `completion` 的 `model` |
+
+环境变量在配置初始化时生效，`g:vim_ai` 里的同名配置会被覆盖；`:AISet` 可查看最终生效值。
+
+### 方式二：Key 文件
 
 ```bash
 # 通义千问
@@ -57,12 +76,6 @@ echo "sk-xxxxx" > ~/.config/dashscope.token
 
 # DeepSeek
 echo "sk-xxxxx" > ~/.config/deepseek.token
-```
-
-### 方式二：环境变量
-
-```bash
-export AI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 ### 方式三：自定义路径
@@ -73,6 +86,12 @@ let g:vim_ai = {
 \    'api_key_file': '~/.config/my-ai-key',
 \  },
 \}
+```
+
+### 兼容旧变量
+
+```bash
+export AI_API_KEY=sk-xxxx   # 仍可用，但优先级低于 VIM_AI_KEY
 ```
 
 ---
@@ -197,6 +216,8 @@ let g:vim_ai = {
 \}
 ```
 
+> 如果设置了 `VIM_AI_URL` / `VIM_AI_MODEL`，环境变量会覆盖这里的 `endpoint_url` 和 `model`。
+
 ### 关闭自动上下文注入
 
 ```vim
@@ -236,16 +257,17 @@ let g:vim_ai = {
 
 | 命令 | 描述 |
 |------|------|
-| `:AICompanionOn [cooldown] [threshold]` | 开启（默认冷却 5 分钟，编辑量阈值 60） |
+| `:AICompanionOn [threshold]` | 开启（默认无冷却，编辑量阈值 60） |
 | `:AICompanionOff` | 关闭 |
-| `:AICompanionStatus` | 查看状态（冷却、已积累编辑量） |
+| `:AICompanionStatus` | 查看状态（已积累编辑量、是否等待回复） |
+| `:AIStatus` | 查看当前 AI 协同 / 思考状态 |
 
 **触发机制（不打断写作节奏）：**
 
 ```
 你持续输入 → TextChangedI/TextChanged 只做轻量累加（changedtick 差值）
         ↓
-每 10 秒定时器检查：编辑量 ≥ 阈值 + 冷却期已过 + 最近 2 分钟内仍有输入
+每 10 秒定时器检查：编辑量 ≥ 阈值 + 最近 2 分钟内仍有输入
         ↓
 异步调 AI（携带文件/后缀/净行变化/时段/连续强度/上次开口间隔/光标附近内容）
         ↓
@@ -254,15 +276,33 @@ let g:vim_ai = {
 写入 AIChat 对话窗口 + 消息区（echomsg）
 ```
 
-不需要停下来等待——只要你一直在写，编辑量攒够就会触发；输入路径上没有任何网络或磁盘 IO。
+不需要停下来等待——只要你一直在写，编辑量攒够就会触发；输入路径上没有任何网络或磁盘 IO。默认不设冷却，节奏完全由编辑量阈值控制。
 
 **参数说明：**
 
 ```vim
-:AICompanionOn              " 冷却 5 分钟，阈值 60
-:AICompanionOn 10           " 冷却 10 分钟
-:AICompanionOn 5 120        " 冷却 5 分钟，编辑量阈值 120（更少打扰）
+:AICompanionOn              " 无冷却，阈值 60
+:AICompanionOn 120          " 无冷却，编辑量阈值 120（更少打扰）
 ```
+
+**状态栏集成（持续看到 AI 协同 / 思考状态）：**
+
+```vim
+set statusline+=%{vim_ai#Statusline()}
+```
+
+或者直接开启 / 关闭：
+
+```vim
+:AIStatuslineOn
+:AIStatuslineOff
+```
+
+| 显示 | 含义 |
+|------|------|
+| 空 | 无 AI 活动 |
+| `[AI]` | Companion 已开启，空闲 |
+| `[AI…]` | 有请求进行中（思考中） |
 
 **三种陪伴姿态（AI 每次只挑最贴合一种，只说一句）：**
 
@@ -274,7 +314,7 @@ let g:vim_ai = {
 
 **设计原则：**
 - 节奏优先：触发判断放在定时器里，不占用输入路径
-- 频率低：冷却期默认 5 分钟，阈值可调
+- 频率低：默认无冷却，靠编辑量阈值控制节奏，阈值可调
 - 有实效：启发 / 反馈 / 提醒三选一，必须落在光标附近的真实内容上
 - 不矫情：不说"加油"、"保持专注"、"朋友"这种空泛话，不煽情
 - 有依据：参考文件类型、内容、净行变化（在展开写还是在精简）、时段、连续强度、上次开口间隔
@@ -624,7 +664,7 @@ autoload/
 ├── vim_ai_tools.vim           → Tool Calling 注册中心 + 多轮编排器
 ├── vim_ai_prompt.vim          → 提示词工程（全异步回调）
 ├── vim_ai_english.vim         → 英语写作辅助（Check/Write/Tutor/TTS/表达库）
-├── vim_ai_companion.vim       → 陪伴编写（编辑量累积 + 定时器判断 + 冷却期）
+├── vim_ai_companion.vim       → 陪伴编写（编辑量累积 + 定时器判断 + 状态栏状态）
 ├── vim_ai_store.vim           → 持久化存储（对话/提示词/审计）
 └── vim_ai_structure.vim       → 代码结构可视化（多语言）
 ```

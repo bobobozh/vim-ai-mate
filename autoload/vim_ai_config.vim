@@ -102,6 +102,19 @@ function! s:InitConfig() abort
   " 合并配置
   let g:vim_ai = s:DeepExtend(s:default, l:user_cfg)
 
+  " 环境变量优先：VIM_AI_URL / VIM_AI_MODEL 覆盖所有 endpoint 与 model
+  " （API key 由 vim_ai_http#LoadApiKey 读取 $VIM_AI_KEY）
+  if !empty($VIM_AI_URL)
+    let g:vim_ai.api.endpoint_url = $VIM_AI_URL
+    let g:vim_ai.edit.endpoint_url = $VIM_AI_URL
+    let g:vim_ai.completion.endpoint_url = $VIM_AI_URL
+  endif
+  if !empty($VIM_AI_MODEL)
+    let g:vim_ai.api.model = $VIM_AI_MODEL
+    let g:vim_ai.edit.model = $VIM_AI_MODEL
+    let g:vim_ai.completion.model = $VIM_AI_MODEL
+  endif
+
   " 设置调试日志路径
   let g:vim_ai_debug = g:vim_ai.debug.enabled
   let g:vim_ai_debug_log_file = g:vim_ai.debug.log_file

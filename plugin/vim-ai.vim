@@ -9,6 +9,10 @@ if !has('job')
   finish
 endif
 
+" 先加载配置模块：g:vim_ai / g:vim_ai_chat / g:vim_ai_complete 在文件作用域定义，
+" 命令执行时需要它们已存在
+call vim_ai_config#load()
+
 " 检测视觉选区状态
 let g:vim_ai_is_selection_pending = 0
 augroup vim_ai
@@ -58,7 +62,7 @@ command! -nargs=0 AIPromptList   call vim_ai_prompt#ListTemplates()
 " 英语写作辅助命令
 " =============================================================================
 
-command! -range -nargs=? AECheck      <line1>,<line2>call vim_ai_english#Check(<count>, <q-args>)
+command! -range=0 -nargs=? AECheck    <line1>,<line2>call vim_ai_english#Check(<count>, <q-args>)
 command! AECheckClear                  call vim_ai_english#CheckClear()
 command! -nargs=? AEWrite              call vim_ai_english#WriteStart(<q-args>)
 command! -range AETutor                <line1>,<line2>call vim_ai_english#Tutor()
@@ -75,6 +79,18 @@ command! AEPaste                       call vim_ai_english#PasteExpression()
 command! -nargs=* AICompanionOn   call vim_ai_companion#Enable(<f-args>)
 command! AICompanionOff           call vim_ai_companion#Disable()
 command! AICompanionStatus        call vim_ai_companion#Status()
+command! AIStatus                 call vim_ai#ShowStatus()
+command! AIStatuslineOn           call vim_ai#EnableStatusline()
+command! AIStatuslineOff          call vim_ai#DisableStatusline()
+
+" =============================================================================
+" 代码结构可视化
+" =============================================================================
+
+command! AIStructure        call vim_ai_structure#ToggleWindow()
+command! AIStructureOpen    call vim_ai_structure#OpenWindow()
+command! AIStructureClose   call vim_ai_structure#CloseWindow()
+command! AIStructureRefresh call vim_ai_structure#RefreshWindow()
 
 " =============================================================================
 " 初始化新模块（autoload 通过引用自动加载，这里确保 store/tools 就绪）

@@ -17,25 +17,14 @@ let s:check_buffer = ''
 let s:check_matches = []   " [{line, col_start, col_end, severity, message}]
 let s:write_state = {}
 
-" =============================================================================
-" 命令注册
-" =============================================================================
-
-command! -range -nargs=? AECheck     <line1>,<line2>call vim_ai_english#Check(<count>, <q-args>)
-command! AECheckClear                 call vim_ai_english#CheckClear()
-command! -nargs=? AEWrite             call vim_ai_english#WriteStart(<q-args>)
-command! -nargs=? AESay               call vim_ai_english#Say(<q-args>)
-command! -range AEPhonetic            <line1>,<line2>call vim_ai_english#Phonetic()
-command! -range AESave                <line1>,<line2>call vim_ai_english#SaveExpression()
-command! -nargs=? AESearch            call vim_ai_english#SearchExpression(<q-args>)
-command! AEPaste                      call vim_ai_english#PasteExpression()
+" 命令统一在 plugin/vim-ai.vim 中注册，此处不再重复定义
 
 " =============================================================================
 " :AECheck — 检查英语文本（异步）
 " 在 buffer 上用 :match 高亮标记问题行
 " =============================================================================
 
-function! vim_ai_english#Check(uses_range, ...) dict range abort
+function! vim_ai_english#Check(uses_range, ...) range abort
   let l:instruction = a:0 > 0 ? a:1 : ''
 
   if a:uses_range
@@ -87,12 +76,12 @@ function! vim_ai_english#OnCheckDone(result)
   let l:raw = trim(a:result.content)
   let l:usage = a:result.usage
 
-  " 尝试从 AI 输出中提取 JSON
+  " 尝试从 AI 输出中提取 JSON（从第一个 '[' 到最后一个 ']'）
   let l:json = l:raw
   let l:start = stridx(l:raw, '[')
-  let l:end = stridx(l:raw, ']', l:start)
+  let l:end = strridx(l:raw, ']')
   if l:start >= 0 && l:end > l:start
-    let l:json = l:raw[l:start : l:end + 1]
+    let l:json = l:raw[l:start : l:end]
   endif
 
   try
@@ -134,12 +123,17 @@ function! s:ApplyCheckHighlights(issues) abort
 
     " 根据严重程度用不同颜色高亮行
     let l:group = 'AICheckSuggestion'
-    let l:pat = l:abs_line . '._'
+    let l:pat = printf('\%%%dl', l:abs_line)
     if l:severity =~# 'error'
       let l:group = 'AICheckError'
     elseif l:severity =~# 'warning'
       let l:group = 'AICheckWarning'
     endif
+
+    " 先定义高亮组，再添加匹配，避免组未定义时 matchadd 失败
+    highlight default link AICheckError ErrorMsg
+    highlight default link AICheckWarning WarningMsg
+    highlight default link AICheckSuggestion Comment
 
     call matchadd(l:group, l:pat)
     call add(s:check_matches, {
@@ -149,11 +143,6 @@ function! s:ApplyCheckHighlights(issues) abort
           \ 'correction': l:correction,
           \ })
   endfor
-
-  " 定义高亮组（如果还没定义）
-  highlight default link AICheckError ErrorMsg
-  highlight default link AICheckWarning WarningMsg
-  highlight default link AICheckSuggestion Comment
 
   " 设置快速访问映射（光标在高亮行时按 enter 看详情）
   nnoremap <buffer> <silent> <leader>ce :call vim_ai_english#ShowUnderCursor()<CR>
@@ -201,17 +190,17 @@ function! vim_ai_english#WriteStart(...) abort
   let s:write_state.bufnr = bufnr('%')
 
   " 构建多维度 feedback 提示词
-  let l:instruction = "你是一位英语写作教练。请对以下英文文本从多个维度进行评估和改写。\n\n" .
-        "请按以下格式输出：\n\n" .
-        "【总体评分】X/10\n" .
-        "【语法准确性】(简要评价)\n" .
-        "【用词地道性】(简要评价)\n" .
-        "【句式丰富度】(简要评价)\n" .
-        "【风格连贯性】(简要评价)\n\n" .
-        "【改写版本】\n" .
-        "(给出你的完整改写版本，直接替换原文)\n\n" .
-        "【逐句讲解】\n" .
-        "(列出原文中每一处修改及其原因)\n"
+  let l:instruction = "你是一位英语写作教练。请对以下英文文本从多个维度进行评估和改写。\n\n"
+        \ . "请按以下格式输出：\n\n"
+        \ . "【总体评分】X/10\n"
+        \ . "【语法准确性】(简要评价)\n"
+        \ . "【用词地道性】(简要评价)\n"
+        \ . "【句式丰富度】(简要评价)\n"
+        \ . "【风格连贯性】(简要评价)\n\n"
+        \ . "【改写版本】\n"
+        \ . "(给出你的完整改写版本，直接替换原文)\n\n"
+        \ . "【逐句讲解】\n"
+        \ . "(列出原文中每一处修改及其原因)\n"
 
   if !empty(l:prompt)
     let l:instruction .= "\n额外要求：" . l:prompt . "\n"
@@ -259,7 +248,7 @@ function! s:OpenWriteSidebar() abort
   setlocal filetype=markdown
   setlocal nowrap
 
-  silent! file '>>> AI writing feedback'
+  execute 'silent! file ' . fnameescape('>>> AI writing feedback')
   let s:write_sidebar_bufnr = bufnr('%')
 
   " 回到原窗口
@@ -351,7 +340,7 @@ endfunction
 " :AEPhonetic — 音标和发音要点（异步）
 " =============================================================================
 
-function! vim_ai_english#Phonetic() dict range abort
+function! vim_ai_english#Phonetic() range abort
   let l:word = s:GetSelectionOrRange(a:firstline, a:lastline, g:vim_ai_is_selection_pending)
   if empty(l:word)
     let l:word = expand('<cword>')
@@ -361,13 +350,13 @@ function! vim_ai_english#Phonetic() dict range abort
     return
   endif
 
-  let l:prompt = "For the English word/phrase: \"" . l:word . "\"\n\n" .
-        "Provide:\n" .
-        "1. IPA phonetic transcription\n" .
-        "2. Part of speech\n" .
-        "3. Brief pronunciation tips (stress, silent letters, etc.)\n" .
-        "4. Common mispronunciations to avoid\n" .
-        "5. Example sentences showing correct context\n"
+  let l:prompt = "For the English word/phrase: " . l:word . "\n\n"
+        \ . "Provide:\n"
+        \ . "1. IPA phonetic transcription\n"
+        \ . "2. Part of speech\n"
+        \ . "3. Brief pronunciation tips (stress, silent letters, etc.)\n"
+        \ . "4. Common mispronunciations to avoid\n"
+        \ . "5. Example sentences showing correct context\n"
 
   let l:api_opts = {
         \ 'model': vim_ai_config#Get('api.model', 'qwen-plus'),
@@ -405,7 +394,7 @@ endfunction
 " 存到 ~/.vim/ai_store/expressions/expressions.json
 " =============================================================================
 
-function! vim_ai_english#SaveExpression() dict range abort
+function! vim_ai_english#SaveExpression() range abort
   let l:selection = s:GetSelectionOrRange(a:firstline, a:lastline, g:vim_ai_is_selection_pending)
   if empty(l:selection)
     echo '没有选中内容'
@@ -418,7 +407,7 @@ function! vim_ai_english#SaveExpression() dict range abort
   let l:entry = {
         \ 'text': l:selection,
         \ 'note': l:note,
-        \ 'tags': split(l:tags, ',\\s*'),
+        \ 'tags': split(l:tags, ',\s*'),
         \ 'source_file': expand('%'),
         \ 'saved_at': strftime('%Y-%m-%d %H:%M:%S'),
         \ }
@@ -497,7 +486,7 @@ let s:tutor_output = ''
 let s:tutor_sidebar_bufnr = -1
 let s:tutor_source_bufnr = -1
 
-function! vim_ai_english#Tutor() dict range abort
+function! vim_ai_english#Tutor() range abort
   let l:is_selection = g:vim_ai_is_selection_pending &&
         \ a:firstline == line("'<") && a:lastline == line("'>")
   let l:text = s:GetSelectionOrRange(a:firstline, a:lastline, l:is_selection)
@@ -511,15 +500,15 @@ function! vim_ai_english#Tutor() dict range abort
 
   call s:OpenTutorSidebar()
 
-  let l:prompt = "你是一位专业的英语老师，请对以下英文做逐句教学讲解。\n\n" .
-        "讲解结构（每句都要覆盖）：\n" .
-        "【原句】完整展示\n" .
-        "【句意】中文直译 + 地道中文意译（如果直译不自然）\n" .
-        "【语言点】本句的语法、固定搭配、词汇用法、语气\n" .
-        "【更地道】如果有，给出更自然的改写；如果原句已经很好，写 '✓ 表达到位'\n" .
-        "【扩展】相关同义词、短语、常见错误\n\n" .
-        "要求：简洁、精准、实用；不要堆术语；重点突出真正有价值的讲解。\n\n" .
-        "待讲解文本：\n" . l:text
+  let l:prompt = "你是一位专业的英语老师，请对以下英文做逐句教学讲解。\n\n"
+        \ . "讲解结构（每句都要覆盖）：\n"
+        \ . "【原句】完整展示\n"
+        \ . "【句意】中文直译 + 地道中文意译（如果直译不自然）\n"
+        \ . "【语言点】本句的语法、固定搭配、词汇用法、语气\n"
+        \ . "【更地道】如果有，给出更自然的改写；如果原句已经很好，写 '✓ 表达到位'\n"
+        \ . "【扩展】相关同义词、短语、常见错误\n\n"
+        \ . "要求：简洁、精准、实用；不要堆术语；重点突出真正有价值的讲解。\n\n"
+        \ . "待讲解文本：\n" . l:text
 
   let l:api_opts = {
         \ 'model': vim_ai_config#Get('api.model', 'qwen-plus'),
@@ -556,7 +545,7 @@ function! s:OpenTutorSidebar() abort
   setlocal filetype=markdown
   setlocal nowrap
 
-  silent! file '>>> English Tutor'
+  execute 'silent! file ' . fnameescape('>>> English Tutor')
   let s:tutor_sidebar_bufnr = bufnr('%')
 
   wincmd p

@@ -19,17 +19,17 @@ let s:default = {
 \  },
 \  'cursor': {
 \    'enabled': 1,
-\    'window_lines': 20,   " 光标前后各多少行
+\    'window_lines': 20,
 \  },
 \  'workspace': {
 \    'enabled': 1,
-\    'max_files': 10,     " 列出项目中最多 N 个相关文件
+\    'max_files': 10,
 \  },
 \}
 
-function! vim_ai_context#Collect() abort dict
+function! vim_ai_context#Collect() abort
   let l:ctx = {}
-  let l:cfg = get(g:vim_ai, 'context', s:default)
+  let l:cfg = get(get(g:, 'vim_ai', {}), 'context', s:default)
 
   if !get(l:cfg, 'enabled', 1)
     return l:ctx
@@ -56,7 +56,7 @@ endfunction
 " -----------------------------------------------------------------------------
 " 1. 当前文件上下文
 " -----------------------------------------------------------------------------
-function! s:CollectFileContext() abort dict
+function! s:CollectFileContext() abort
   let l:ft = &filetype
   let l:filename = expand('%:t')
   let l:filepath = expand('%:p')
@@ -97,7 +97,7 @@ endfunction
 " -----------------------------------------------------------------------------
 " 2. Git 上下文
 " -----------------------------------------------------------------------------
-function! s:CollectGitContext(cfg) abort dict
+function! s:CollectGitContext(cfg) abort
   let l:git_dir = s:RunCmd('git rev-parse --show-toplevel 2>/dev/null')
   if empty(l:git_dir)
     return {}
@@ -139,7 +139,7 @@ endfunction
 " -----------------------------------------------------------------------------
 " 3. 光标附近代码窗口
 " -----------------------------------------------------------------------------
-function! s:CollectCursorContext(cfg) abort dict
+function! s:CollectCursorContext(cfg) abort
   let l:half = get(a:cfg, 'window_lines', 20)
   let l:cur = line('.')
   let l:first = max([1, l:cur - l:half])

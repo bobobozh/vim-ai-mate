@@ -210,13 +210,8 @@ function! s:ParseGenericStructure(lines)
 endfunction
 
 " =============================================================================
-" 命令
+" 命令统一在 plugin/vim-ai.vim 注册（autoload 只在被调用时加载）
 " =============================================================================
-
-command! AIStructure call vim_ai_structure#ToggleWindow()
-command! AIStructureOpen call vim_ai_structure#OpenWindow()
-command! AIStructureClose call vim_ai_structure#CloseWindow()
-command! AIStructureRefresh call vim_ai_structure#RefreshWindow()
 
 " =============================================================================
 " 结构树视图窗口管理
@@ -437,15 +432,15 @@ function! s:SetupSyntax()
   syntax match AIStructureLineNum /\[\d\+\]/ contained
   syntax match AIStructureTree /^│/
   
-  highlight AIStructureTitle ctermfg=11 gui_foreground=#00cec9
-  highlight AIStructureFileName ctermfg=14 gui_foreground=#e94560
-  highlight AIStructureFooter ctermfg=11 gui_foreground=#00cec9
-  highlight AIStructureSection ctermfg=13 gui_foreground=#fdcb6e
-  highlight AIStructureClass ctermfg=12 gui_foreground=#74b9ff
-  highlight AIStructureFunc ctermfg=10 gui_foreground=#00b894
-  highlight AIStructureMethod ctermfg=14 gui_foreground=#a29bfe
-  highlight AIStructureLineNum ctermfg=8 gui_foreground=#636e72
-  highlight AIStructureTree ctermfg=8 gui_foreground=#636e72
+  highlight AIStructureTitle ctermfg=11 guifg=#00cec9
+  highlight AIStructureFileName ctermfg=14 guifg=#e94560
+  highlight AIStructureFooter ctermfg=11 guifg=#00cec9
+  highlight AIStructureSection ctermfg=13 guifg=#fdcb6e
+  highlight AIStructureClass ctermfg=12 guifg=#74b9ff
+  highlight AIStructureFunc ctermfg=10 guifg=#00b894
+  highlight AIStructureMethod ctermfg=14 guifg=#a29bfe
+  highlight AIStructureLineNum ctermfg=8 guifg=#636e72
+  highlight AIStructureTree ctermfg=8 guifg=#636e72
 endfunction
 
 function! s:SetupMappings()

@@ -210,7 +210,7 @@ endfunction
 " AI 补全命令
 " =============================================================================
 
-function! vim_ai#AIRun(config, ...) dict range abort
+function! vim_ai#AIRun(config, ...) range abort
   let l:config = vim_ai_config#ExtendDeep(g:vim_ai_complete, a:config)
   let l:instruction = a:0 > 0 ? a:1 : ""
 
@@ -281,7 +281,7 @@ function! vim_ai#AIRun(config, ...) dict range abort
 endfunction
 
 function! s:OnCompleteChunk(text)
-  if !a:text
+  if empty(a:text)
     return
   endif
 
@@ -298,7 +298,7 @@ function! s:OnCompleteChunk(text)
     let s:complete_state.buffer = ''
     let l:text = s:ExecuteVimCommands(l:text)
     if !empty(l:text)
-      if !s:complete_state.started && !trim(l:text)
+      if !s:complete_state.started && empty(trim(l:text))
         return
       endif
       let s:complete_state.started = 1
@@ -312,7 +312,7 @@ function! s:OnCompleteChunk(text)
     endif
   else
     " 没有命令，直接显示
-    if !s:complete_state.started && !trim(a:text)
+    if !s:complete_state.started && empty(trim(a:text))
       return
     endif
     let s:complete_state.started = 1
@@ -322,6 +322,8 @@ function! s:OnCompleteChunk(text)
     else
       execute "normal! a" . a:text
     endif
+    " 已实时插入，清空缓冲，避免 OnCompleteDone 再次写入导致重复
+    let s:complete_state.buffer = ''
     execute "undojoin"
   endif
 
@@ -364,7 +366,7 @@ let s:chat_state = {'started': 0, 'bufnr': 0}
 " AI 聊天命令
 " =============================================================================
 
-function! vim_ai#AIChatRun(uses_range, config, ...) dict range abort
+function! vim_ai#AIChatRun(uses_range, config, ...) range abort
   let l:config = vim_ai_config#ExtendDeep(g:vim_ai_chat, a:config)
 
   if a:uses_range
@@ -556,10 +558,10 @@ function! s:ParseChatMessages(content)
 endfunction
 
 function! s:OnChatChunk(text)
-  if !a:text
+  if empty(a:text)
     return
   endif
-  if !s:chat_state.started && !trim(a:text)
+  if !s:chat_state.started && empty(trim(a:text))
     return
   endif
   if s:chat_state.bufnr != bufnr('%')
@@ -581,6 +583,10 @@ endfunction
 
 function! s:OnChatError(err)
   call s:SetNoPaste()
+  " 把错误写进对话窗口，避免用户只看到"没反应"
+  if s:chat_state.bufnr > 0 && bufexists(s:chat_state.bufnr)
+    call appendbufline(s:chat_state.bufnr, '$', ['', '<<< error', '', a:err, ''])
+  endif
   echoerr 'AI Error: ' . a:err
   execute "redraw"
 endfunction
@@ -642,6 +648,43 @@ function! vim_ai#ShowConfig() abort
   echo "Chat Window:  " . g:vim_ai.chat.window.preset
   echo "Roles File:   " . g:vim_ai.roles.config_file
   echo "Debug:        " . (g:vim_ai.debug.enabled ? "ON" : "OFF")
+endfunction
+
+" =============================================================================
+" 状态栏 / 状态查询
+" =============================================================================
+
+" 状态栏组件：%{vim_ai#Statusline()}
+"   ''      无 AI 活动
+"   [AI]    Companion 已开启，空闲
+"   [AI…]   有请求进行中（思考中）
+function! vim_ai#Statusline() abort
+  let l:pending = vim_ai_http#PendingCount()
+  if l:pending > 0
+    return l:pending > 1 ? printf(' [AI…%d] ', l:pending) : ' [AI…] '
+  endif
+  return vim_ai_companion#IsEnabled() ? ' [AI] ' : ''
+endfunction
+
+function! vim_ai#ShowStatus() abort
+  let l:pending = vim_ai_http#PendingCount()
+  let l:companion = vim_ai_companion#IsEnabled()
+        \ ? (vim_ai_companion#Statusline() ==# 'AI…' ? 'ON（思考中）' : 'ON')
+        \ : 'OFF'
+  echo printf('AI: 进行中请求 %d | Companion %s', l:pending, l:companion)
+endfunction
+
+" 把 AI 状态追加到全局 statusline，之后一直可见
+function! vim_ai#EnableStatusline() abort
+  if &statusline !~# 'vim_ai#Statusline'
+    let &statusline .= '%{vim_ai#Statusline()}'
+  endif
+  echo 'AI 状态栏已启用'
+endfunction
+
+function! vim_ai#DisableStatusline() abort
+  let &statusline = substitute(&statusline, '%{vim_ai#Statusline()}', '', 'g')
+  echo 'AI 状态栏已关闭'
 endfunction
 
 " =============================================================================

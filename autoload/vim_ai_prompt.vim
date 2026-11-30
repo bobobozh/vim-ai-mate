@@ -56,16 +56,8 @@ let s:built_in_templates = {
 \}
 
 " =============================================================================
-" 提示词工程命令
+" 提示词工程命令统一在 plugin/vim-ai.vim 注册（autoload 只在被调用时加载）
 " =============================================================================
-
-command! AIPrompt       call vim_ai_prompt#StartPrompt()
-command! AIPromptDraft  call vim_ai_prompt#StartDraft()
-command! AIPromptRefine call vim_ai_prompt#RefinePrompt()
-command! AIPromptIterate call vim_ai_prompt#IteratePrompt()
-command! AIPromptSave   call vim_ai_prompt#SavePrompt()
-command! AIPromptLoad   call vim_ai_prompt#LoadPrompt()
-command! AIPromptList   call vim_ai_prompt#ListTemplates()
 
 " =============================================================================
 " 工作流入口

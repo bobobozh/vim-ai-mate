@@ -8,15 +8,16 @@
 " — 风格：1-2 句、20-35 字、有具体依据、不矫情
 "
 " 用法:
-"   :AICompanionOn                — 开启（冷却 5 分钟，编辑量阈值 60）
-"   :AICompanionOn 10             — 冷却 10 分钟
-"   :AICompanionOn 5 80           — 冷却 5 分钟，编辑量阈值 80
+"   :AICompanionOn                — 开启（无冷却，编辑量阈值 60）
+"   :AICompanionOn 120            — 编辑量阈值 120（更少打扰）
 "   :AICompanionOff               — 关闭
 "   :AICompanionStatus            — 查看状态（含已积累编辑量）
+"   :AIStatus                     — 查看当前 AI 协同 / 思考状态
+"   状态栏：%{vim_ai#Statusline()}
 " =============================================================================
 
 let s:enabled = 0
-let s:cooldown_minutes = 5
+let s:cooldown_minutes = 0       " 默认无冷却，只靠编辑量阈值控制频率
 let s:edit_threshold = 60        " 累计编辑量达到多少触发一次
 
 let s:last_triggered = 0
@@ -33,15 +34,10 @@ let s:timer_id = -1
 
 function! vim_ai_companion#Enable(...) abort
   let s:enabled = 1
+  let s:cooldown_minutes = 0
 
   if a:0 > 0
-    let l:n = str2nr(a:1)
-    if l:n > 0 && l:n < 120
-      let s:cooldown_minutes = l:n
-    endif
-  endif
-  if a:0 > 1
-    let l:t = str2nr(a:2)
+    let l:t = str2nr(a:1)
     if l:t >= 10 && l:t <= 2000
       let s:edit_threshold = l:t
     endif
@@ -51,8 +47,8 @@ function! vim_ai_companion#Enable(...) abort
   call s:StartTimer()
   call s:ResetTracking()
 
-  echo printf('AI Companion 已开启（冷却 %d 分钟，编辑量阈值 %d，边写边判断）',
-        \ s:cooldown_minutes, s:edit_threshold)
+  echo printf('AI Companion 已开启（无冷却，编辑量阈值 %d，边写边判断）',
+        \ s:edit_threshold)
 endfunction
 
 function! vim_ai_companion#Disable() abort
@@ -71,18 +67,26 @@ function! vim_ai_companion#Status() abort
     return
   endif
 
-  let l:elapsed = s:last_triggered > 0 ? localtime() - s:last_triggered : -1
-  let l:remaining = s:last_triggered > 0
-        \ ? max([0, s:cooldown_minutes * 60 - l:elapsed])
-        \ : 0
-
-  echo printf('AI Companion: ON | 冷却 %dm | 剩余 %ds | 编辑量 %d/%d | 净行变化 %+d | 等待回复 %s',
-        \ s:cooldown_minutes,
-        \ l:remaining,
+  echo printf('AI Companion: ON | 冷却 无 | 编辑量 %d/%d | 净行变化 %+d | 等待回复 %s',
         \ s:edit_volume,
         \ s:edit_threshold,
         \ s:line_delta,
         \ s:compose_state ? 'yes' : 'no')
+endfunction
+
+" 状态栏用：返回短状态字符串
+"   ''     关闭
+"   'AI'   已开启、空闲
+"   'AI…'  正在等待模型回复（思考中）
+function! vim_ai_companion#Statusline() abort
+  if s:enabled == 0
+    return ''
+  endif
+  return s:compose_state ? 'AI…' : 'AI'
+endfunction
+
+function! vim_ai_companion#IsEnabled() abort
+  return s:enabled
 endfunction
 
 " =============================================================================
@@ -94,7 +98,7 @@ function! s:SetupAutocmds() abort
     autocmd!
     autocmd TextChangedI * call s:Accumulate(1)
     autocmd TextChanged  * call s:Accumulate(2)
-    autocmd BufEnter     * call s:OnBufEnter()
+    autocmd BufEnter     * call vim_ai_companion#OnBufEnter()
   augroup END
 endfunction
 
@@ -174,8 +178,9 @@ function! s:OnTick(...) abort
   " 用 changedtick 差值补齐，保证编辑量真实反映实际写作量
   call s:HarvestChangedtick()
 
-  " 冷却期
-  if s:last_triggered > 0 && localtime() - s:last_triggered < s:cooldown_minutes * 60
+  " 冷却期（默认 0 = 不冷却，仅靠编辑量阈值控制频率）
+  if s:cooldown_minutes > 0 && s:last_triggered > 0
+        \ && localtime() - s:last_triggered < s:cooldown_minutes * 60
     return
   endif
 
@@ -273,8 +278,8 @@ function! s:GenerateCompanion(volume, line_delta, gap_minutes) abort
   let l:hour = str2nr(strftime('%H'))
   let l:time_desc = l:hour >= 23 || l:hour < 6 ? '深夜' : (l:hour < 9 ? '清晨' : (l:hour < 12 ? '上午' : (l:hour < 18 ? '下午' : '晚上')))
 
-  let l:writing_mode = l:line_delta > 5 ? '正在展开写新内容'
-        \ : (l:line_delta < -5 ? '正在删减/精简' : '在原有结构上反复打磨')
+  let l:writing_mode = a:line_delta > 5 ? '正在展开写新内容'
+        \ : (a:line_delta < -5 ? '正在删减/精简' : '在原有结构上反复打磨')
 
   let l:gap_desc = a:gap_minutes < 0 ? '这是第一次开口' : ('距上次开口约 ' . a:gap_minutes . ' 分钟')
   let l:intensity = a:volume >= s:edit_threshold * 3 ? '高强度连续写作'
